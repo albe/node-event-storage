@@ -8,6 +8,9 @@ Breaking changes come with an [upgrade guide](upgrading/index.md). Documentation
 - Indexes are no longer synced while the store is open, and closing an unchanged partition or index no longer syncs it. Removed `Partition.sync()`.
 - The crash repair now rebuilds all index entries after a checkpoint that the writer records every 5 minutes (`checkpointInterval`), including those of secondary indexes that were not loaded. Before, a stream index could miss events after a power loss.
 - Fix a writing `Storage` not adding new documents to the secondary indexes of a previous run until they were opened again. It now loads all secondary indexes on open, as `EventStore` already did for streams.
+- **Breaking:** `typeAccessor` now maintains its type streams as `types/<type>` instead of `<type>`, like tag streams under `tags/<tag>`, so a type can no longer collide with a regular stream name. A writer moves existing type streams to the new names when it opens the store and emits `stream-migrated` for each. Selectors that name type streams directly must use the `types/` prefix; `DcbQuery` `types` are unchanged. See the [upgrade guide](upgrading/1.6.md). Also fixed `deleteEventStream()` leaving the deleted stream's index in the write path.
+- **Breaking:** `CommitCondition#without()` now takes event types instead of stream names, so callers no longer need to know how type streams are named: `condition.without('CourseUnsubscribed')` ignores the type stream `types/CourseUnsubscribed`.
+- Added `EventStore#commitCondition(selectorOrDcbQuery, matcher, noneMatchAfter)` to build the commit condition of a query at a given position without reading, with types and tags resolved by the store like in `query()`.
 
 ## 1.5.1
 
