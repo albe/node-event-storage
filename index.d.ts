@@ -78,6 +78,8 @@ export interface StorageConfig {
     syncOnFlush?: boolean;
     /** Group commit: sync all changed partitions together at most every this many ms and only then invoke the commit callbacks. Default 0 (off). */
     syncInterval?: number;
+    /** How often in ms to sync the changed indexes and record a checkpoint, so that the repair after a crash only rebuilds the index entries written since. 0 records checkpoints only on open. Default 300000 (5 minutes). */
+    checkpointInterval?: number;
     /** Let the writer read events that are still in the write buffer. Default true. */
     dirtyReads?: boolean;
     /** How to handle an existing lock on open: `LOCK_AUTO` (default), `LOCK_THROW` or `LOCK_RECLAIM`. */

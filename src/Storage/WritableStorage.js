@@ -17,7 +17,7 @@ const PROBE_SUFFIX_PATTERN = new RegExp(PARTITION_PROBE_SEPARATOR + '\\d+$');
 const DEFAULT_WRITE_BUFFER_SIZE = 16 * 1024;
 
 // Bounds the events that the repair after a crash needs to scan.
-const CHECKPOINT_INTERVAL = 5 * 60 * 1000;
+const DEFAULT_CHECKPOINT_INTERVAL = 5 * 60 * 1000;
 
 // Index entries and document headers store sequence numbers, file positions and sizes as unsigned 32-bit integers.
 const MAX_UINT32 = 0xFFFFFFFF;
@@ -46,6 +46,7 @@ class WritableStorage extends ReadableStorage {
      * @param {number} [config.maxWriteBufferDocuments] How many documents to have in the write buffer at max. 0 means as much as possible. Default 0.
      * @param {boolean} [config.syncOnFlush] If fsync should be called on write buffer flush. Set this if you need strict durability. Defaults to false.
      * @param {number} [config.syncInterval] Group commit: sync all changed partitions together at most every this many ms and only then invoke write callbacks. Ignored when `syncOnFlush` is set. Defaults to 0 (off).
+     * @param {number} [config.checkpointInterval] How often in ms to sync the changed indexes and record up to which position they are on disk, so that the repair after a crash only rebuilds the index entries written since. 0 records checkpoints only on open. Defaults to 5 minutes.
      * @param {boolean} [config.dirtyReads] If dirty reads should be allowed. This means that writes that are in write buffer but not yet flushed can be read. Defaults to true.
      * @param {function(object, number): string} [config.partitioner] A function that takes a document and sequence number and returns a partition name that the document should be stored in. Defaults to write all documents to the primary partition.
      * @param {object} [config.indexOptions] An options object that should be passed to all indexes on construction.
@@ -60,18 +61,21 @@ class WritableStorage extends ReadableStorage {
             maxWriteBufferDocuments: 0,
             syncOnFlush: false,
             syncInterval: 0,
+            checkpointInterval: DEFAULT_CHECKPOINT_INTERVAL,
             dirtyReads: true,
             dataDirectory: '.',
             lock: LOCK_AUTO
         };
         config = Object.assign(defaults, config);
         assert(Number.isInteger(config.syncInterval) && config.syncInterval >= 0, 'syncInterval must be a non-negative integer.');
+        assert(Number.isInteger(config.checkpointInterval) && config.checkpointInterval >= 0, 'checkpointInterval must be a non-negative integer.');
         const syncScheduler = new SyncScheduler(config);
         config.indexOptions = Object.assign({ syncScheduler }, config.indexOptions);
         ensureDirectory(config.dataDirectory);
         super(storageName, config);
 
         this.syncScheduler = syncScheduler;
+        this.checkpointInterval = config.checkpointInterval;
 
         this.lockFile = path.resolve(this.dataDirectory, this.storageFile + '.lock');
         this.storageLock = new StorageLock(this.lockFile, this.storageFile, config.lock);
@@ -115,8 +119,10 @@ class WritableStorage extends ReadableStorage {
      */
     startCheckpoints(position) {
         this.storageLock.writeCheckpoint(position);
-        this.checkpointTimer = setInterval(() => this.checkpoint(), CHECKPOINT_INTERVAL);
-        this.checkpointTimer.unref();
+        if (this.checkpointInterval > 0) {
+            this.checkpointTimer = setInterval(() => this.checkpoint(), this.checkpointInterval);
+            this.checkpointTimer.unref();
+        }
     }
 
     /**
