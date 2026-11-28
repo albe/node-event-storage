@@ -4,6 +4,7 @@ Breaking changes come with an [upgrade guide](upgrading/index.md). Documentation
 
 ## Unreleased
 
+- Added idempotent commits: a retry with the same `idempotencyKey` in the commit metadata is acknowledged with the original commit (`duplicate: true`) instead of being written twice. Reusing a key for a different number of events throws the new `IdempotencyError`.
 - `close()` of `EventStore` and `Storage` takes an optional callback, invoked once everything is synced and the lock is released.
 - Indexes are no longer synced while the store is open, and closing an unchanged partition or index no longer syncs it. Removed `Partition.sync()`.
 - The crash repair now rebuilds all index entries after a checkpoint that the writer records every 5 minutes (`checkpointInterval`), including those of secondary indexes that were not loaded. Before, a stream index could miss events after a power loss.

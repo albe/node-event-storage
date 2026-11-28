@@ -293,6 +293,31 @@ describe('Partition', function() {
             });
         });
 
+        it('invokes afterPendingWrites callbacks in order with the pending writes', function(done) {
+            openWith({ syncInterval: 10 });
+            const order = [];
+            partition.write('one', () => order.push('write'));
+            partition.afterPendingWrites(() => order.push('buffered'));
+            partition.afterPendingWrites(() => order.push('flushed'));
+            expect(order).to.eql([]);
+            setTimeout(() => {
+                expect(order).to.eql(['write', 'buffered', 'flushed']);
+                done();
+            }, 30);
+        });
+
+        it('invokes afterPendingWrites callbacks asynchronously without syncInterval', function(done) {
+            openWith({});
+            let written = false, acknowledged = false;
+            partition.write('one', () => (written = true));
+            partition.afterPendingWrites(() => {
+                acknowledged = true;
+                done();
+            });
+            expect(written).to.be(true);
+            expect(acknowledged).to.be(false);
+        });
+
         it('only flushes on close and leaves the sync to the run', function() {
             openWith({ syncInterval: 1000 });
             const syncScheduler = partition.syncScheduler;

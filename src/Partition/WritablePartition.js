@@ -149,6 +149,18 @@ class WritablePartition extends ReadablePartition {
     }
 
     /**
+     * Invoke the callback once everything written so far is as durable as configured, just like the callback of a write.
+     *
+     * @api
+     * @param {function} callback
+     */
+    afterPendingWrites(callback) {
+        this.flush();
+        // Without syncInterval the scheduler invokes the callback right away, but a callback is always asynchronous.
+        this.syncScheduler.flushed(this, [() => process.nextTick(callback)]);
+    }
+
+    /**
      * @private
      * @param {number} dataSize The size of the data that needs to go into the write buffer next.
      */
