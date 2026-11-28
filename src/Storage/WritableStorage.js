@@ -75,6 +75,7 @@ class WritableStorage extends ReadableStorage {
         super(storageName, config);
 
         this.syncScheduler = syncScheduler;
+        this.closing = null;
         this.checkpointInterval = config.checkpointInterval;
 
         this.lockFile = path.resolve(this.dataDirectory, this.storageFile + '.lock');
@@ -95,6 +96,7 @@ class WritableStorage extends ReadableStorage {
      * @throws {StorageLockedError} If this storage is locked by another process.
      */
     open(callback) {
+        assert(!this.closing, `Storage ${this.storageFile} is still closing. Wait for the close() callback before opening it again.`);
         const checkpoint = this.storageLock.readCheckpoint();
         const needsRepair = this.storageLock.reclaimOrphaned();
 
@@ -349,24 +351,38 @@ class WritableStorage extends ReadableStorage {
     }
 
     /**
-     * Hand the changed indexes to the sync scheduler and complete its pending run, through the still open file
-     * descriptors. Then close all files and unlock the storage, because a store without a lock is not repaired on the
-     * next open, and emit `'closed'`.
+     * Hand the changed indexes to the sync scheduler and wait for it to sync everything written, through the still
+     * open file descriptors. Then close all files and unlock the storage, because a store without a lock is not
+     * repaired on the next open, and emit `'closed'`. The storage can only be opened again after that, until then it
+     * is still locked.
      *
      * @api
-     * @param {function(Error=): void} [callback] Called once the storage is closed and unlocked.
+     * @param {function(Error=): void} [callback] Called once the storage is closed and unlocked, or with the error of a failed sync.
      */
     close(callback) {
+        if (this.closing) {
+            this.closing.push(callback);
+            return;
+        }
+        this.closing = [callback];
         clearInterval(this.checkpointTimer);
         this.flush();
         this.forEachModifiedIndex(index => this.syncScheduler.flushed(index));
-        this.syncScheduler.run();
-        this.closeFiles();
-        if (this.locked) {
-            this.unlock();
-        }
-        this.emit('closed');
-        callback?.();
+        this.syncScheduler.drain(error => {
+            this.closeFiles();
+            if (!error && this.locked) {
+                this.unlock();
+            }
+            const callbacks = this.closing.filter(Boolean);
+            this.closing = null;
+            if (error) {
+                if (callbacks.length === 0) this.emit('error', error);
+                for (const waiting of callbacks) waiting(error);
+                return;
+            }
+            this.emit('closed');
+            for (const waiting of callbacks) waiting();
+        });
     }
 
     /**

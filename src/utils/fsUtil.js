@@ -102,17 +102,6 @@ function syncPath(fileName, flags, callback) {
 }
 
 /**
- * A file deleted since it was written needs no sync anymore: its data is gone on purpose.
- *
- * @param {Error} error
- */
-function ignoreDeletedFile(error) {
-    if (error.code !== 'ENOENT') {
-        throw error;
-    }
-}
-
-/**
  * Call all tasks at once and the callback once all of them called back, or with the first error.
  *
  * @param {Array<function(function(Error|null))>} tasks
@@ -278,7 +267,6 @@ export {
     safeUnlink,
     syncDirectory,
     syncFile,
-    ignoreDeletedFile,
     parallel,
     writeFileAtomic
 };
