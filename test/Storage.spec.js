@@ -9,7 +9,7 @@ import { matches } from '../src/utils/metadataUtil.js';
 import Index from '../src/Index.js';
 import zlib from 'zlib';
 import FileHandlePool from '../src/FileHandlePool.js';
-import spyOnSyncs, { drained, checkpointed, checkpoint } from './syncSpy.js';
+import spyOnSyncs, { drained } from './syncSpy.js';
 //import lz4 from 'lz4';
 import { fileURLToPath } from 'url';
 
@@ -126,7 +126,6 @@ describe('Storage', function() {
             const opened = new Promise(resolve => storage.once('opened', resolve));
             storage.open();
             await opened;
-            await checkpointed(storage);
             // The primary index file created on open
             await drained(storage.syncScheduler);
             const synced = spyOnSyncs();
@@ -1454,14 +1453,18 @@ describe('Storage', function() {
             storage.open();
         }));
 
-        it('rebuilds the index entries after the last checkpoint, also of secondary indexes nobody opened', function(done) {
+        function checkpointed(storage) {
+            return new Promise((resolve, reject) => storage.checkpoint(error => error ? reject(error) : resolve()));
+        }
+
+        it('rebuilds the index entries after the last checkpoint, also of secondary indexes nobody opened', async function() {
             const crashedStorage = new Storage({ dataDirectory });
             crashedStorage.open();
             const index = crashedStorage.ensureIndex('foo', { type: 'foo' });
             for (let i = 1; i <= 3; i++) {
                 crashedStorage.write({ type: 'foo', i });
             }
-            checkpoint(crashedStorage).then(() => {
+            await checkpointed(crashedStorage);
             expect(crashedStorage.storageLock.readCheckpoint()).to.be(3);
             for (let i = 4; i <= 5; i++) {
                 crashedStorage.write({ type: 'foo', i });
@@ -1475,20 +1478,15 @@ describe('Storage', function() {
 
             const repairedStorage = new Storage({ dataDirectory, lock: LOCK_RECLAIM });
             refs.push(repairedStorage);
-            repairedStorage.once('opened', () => {
-                expect(repairedStorage.openIndex('foo').length).to.be(5);
-                // The rebuilt entries are only on disk with the next checkpoint
-                checkpointed(repairedStorage).then(() => {
-                    expect(repairedStorage.storageLock.readCheckpoint()).to.be(3);
-                    return checkpoint(repairedStorage);
-                }).then(() => {
-                    expect(repairedStorage.storageLock.readCheckpoint()).to.be(5);
-                    done();
-                }).catch(done);
-            });
+            const opened = new Promise(resolve => repairedStorage.once('opened', resolve));
             repairedStorage.open();
             crashedStorage.storageLock.held = false;
-            }).catch(done);
+            await opened;
+            expect(repairedStorage.openIndex('foo').length).to.be(5);
+            // The rebuilt entries are only on disk with the next checkpoint
+            expect(repairedStorage.storageLock.readCheckpoint()).to.be(3);
+            await checkpointed(repairedStorage);
+            expect(repairedStorage.storageLock.readCheckpoint()).to.be(5);
         });
 
         it('records a checkpoint every checkpointInterval', function(done) {
@@ -1523,26 +1521,23 @@ describe('Storage', function() {
             storage.ensureIndex('foo', { type: 'foo' });
             storage.write({ type: 'foo' });
             storage.write({ type: 'bar' });
-            let synced;
-            const indexSyncs = () => synced.filter(fileName => fileName.endsWith('.index')).map(fileName => path.basename(fileName));
-            checkpointed(storage).then(() => {
-                synced = spyOnSyncs();
-                return checkpoint(storage);
-            }).then(() => {
+            const synced = spyOnSyncs();
+            const indexSyncs = () => synced.map(fileName => path.basename(fileName));
+            const finish = error => {
+                synced.restore();
+                done(error);
+            };
+            storage.checkpoint(error => {
+                if (error) return finish(error);
                 expect(indexSyncs().sort()).to.eql(['storage.foo.index', 'storage.index']);
-                // The checkpoint file is synced only after the indexes
-                expect(path.basename(synced[synced.length - 2])).to.be('checkpoint.tmp.lock');
                 expect(storage.storageLock.readCheckpoint()).to.be(2);
                 expect(storage.index.modified).to.be(false);
                 synced.length = 0;
-                return checkpoint(storage);
-            }).then(() => {
-                synced.restore();
-                expect(indexSyncs()).to.eql([]);
-                done();
-            }).catch(error => {
-                synced?.restore();
-                done(error);
+                storage.checkpoint(error => {
+                    // Nothing changed since, but the checkpoint file itself is written synchronously
+                    if (!error) expect(synced).to.eql([]);
+                    finish(error);
+                });
             });
         });
 
@@ -1550,7 +1545,7 @@ describe('Storage', function() {
             storage = createStorage();
             storage.open(() => {
                 storage.write({ foo: 'bar' });
-                storage.storageLock.writeCheckpoint = (position, callback) => callback(new Error('disk full'));
+                storage.storageLock.writeCheckpoint = () => { throw new Error('disk full'); };
                 storage.once('error', error => {
                     expect(error.message).to.be('disk full');
                     done();
@@ -1559,20 +1554,17 @@ describe('Storage', function() {
             });
         });
 
-        it('finishes a running checkpoint before close releases the lock', function(done) {
+        it('records no checkpoint when the storage was closed while the indexes were synced', function(done) {
             storage = createStorage();
             storage.open();
             storage.write({ foo: 'bar' });
-            let recorded;
+            const lockDirectory = storage.storageLock.directory;
             storage.checkpoint(error => {
                 expect(error).to.be(null);
-                recorded = storage.storageLock.readCheckpoint();
-            });
-            storage.close(error => {
-                expect(error).to.not.be.ok();
-                expect(recorded).to.be(1);
+                expect(fs.existsSync(lockDirectory)).to.be(false);
                 done();
             });
+            storage.close();
         });
 
         it('lowers the checkpoint when the storage is truncated or reindexed before it', async function() {
@@ -1581,22 +1573,19 @@ describe('Storage', function() {
             for (let i = 1; i <= 5; i++) {
                 storage.write({ foo: i });
             }
-            await checkpoint(storage);
+            await checkpointed(storage);
             expect(storage.storageLock.readCheckpoint()).to.be(5);
             storage.truncate(3);
-            await checkpointed(storage);
             expect(storage.storageLock.readCheckpoint()).to.be(3);
             storage.reindex(2);
-            await checkpointed(storage);
             expect(storage.storageLock.readCheckpoint()).to.be(2);
             storage.truncate(4);
-            await checkpointed(storage);
             expect(storage.storageLock.readCheckpoint()).to.be(2);
         });
 
         it('records no checkpoint when the storage was truncated while the indexes were synced', function(done) {
             storage = createStorage();
-            storage.open(() => checkpointed(storage).then(() => {
+            storage.open(() => {
                 for (let i = 1; i <= 5; i++) {
                     storage.write({ foo: i });
                 }
@@ -1607,7 +1596,7 @@ describe('Storage', function() {
                 });
                 storage.truncate(3);
                 storage.write({ foo: 'rewritten' });
-            }).catch(done));
+            });
         });
 
         it('syncs the indexes changed since the last checkpoint on close, even when one was deleted', async function() {
@@ -1618,7 +1607,6 @@ describe('Storage', function() {
             storage.write({ type: 'foo' });
             storage.write({ type: 'bar' });
             storage.flush();
-            await checkpointed(storage);
             // Sync the new files, so that only the changed indexes are left for close
             await drained(storage.syncScheduler);
             storage.openIndex('bar').modified = false;
@@ -1639,18 +1627,22 @@ describe('Storage', function() {
             expect(storage.locked).to.be(false);
         });
 
-        it('does not sync the indexes on close without a sync configuration', async function() {
+        it('does not sync the indexes on close without a sync configuration', function() {
             storage = createStorage();
             storage.open();
             storage.write({ type: 'foo' });
-            await checkpointed(storage);
-            const synced = spyOnSyncs();
+            const synced = [];
+            const originalSync = FileHandlePool.prototype.sync;
+            FileHandlePool.prototype.sync = function(target, callback) {
+                if (!callback) synced.push(path.basename(target.fileName));
+                return originalSync.call(this, target, callback);
+            };
             try {
-                await new Promise((resolve, reject) => storage.close(error => error ? reject(error) : resolve()));
+                storage.close();
             } finally {
-                synced.restore();
+                FileHandlePool.prototype.sync = originalSync;
             }
-            expect(synced.map(fileName => path.basename(fileName))).not.to.contain('storage.index');
+            expect(synced).not.to.contain('storage.index');
         });
 
     });

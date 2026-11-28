@@ -46,22 +46,6 @@ export function drained(scheduler) {
 }
 
 /**
- * @param {WritableStorage} storage
- * @returns {Promise<void>} Resolves once the checkpoints queued so far are done.
- */
-export function checkpointed(storage) {
-    return new Promise((resolve, reject) => storage.queueCheckpoint(done => done(null), error => error ? reject(error) : resolve()));
-}
-
-/**
- * @param {WritableStorage} storage
- * @returns {Promise<void>} Resolves once a new checkpoint is recorded.
- */
-export function checkpoint(storage) {
-    return new Promise((resolve, reject) => storage.checkpoint(error => error ? reject(error) : resolve()));
-}
-
-/**
  * Wait until the condition holds, e.g. until a sync in the background started or acknowledged its writes. Unlike a
  * fixed delay this does not depend on how fast the machine runs the timers and the thread pool.
  *
