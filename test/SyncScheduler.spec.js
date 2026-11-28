@@ -159,6 +159,29 @@ describe('SyncScheduler', function() {
         expect(acknowledged).to.be(false);
     });
 
+    it('neither syncs nor acknowledges anything after a failed sync, and passes the error to every later drain()', async function() {
+        const scheduler = new SyncScheduler({ syncInterval: 1 });
+        scheduler.flushed(files[0]);
+        const draining = drained(scheduler);
+        failWith = 'EIO';
+        await waitFor(() => opened.length === 1);
+        release();
+        await draining.catch(() => {});
+        failWith = null;
+        let acknowledged = false;
+        scheduler.flushed(files[1], [() => (acknowledged = true)]);
+        scheduler.created(files[2]);
+        expect(scheduler.running).to.be(false);
+        try {
+            await drained(scheduler);
+            expect().fail('drain() should call back with the earlier error');
+        } catch (error) {
+            expect(error.code).to.be('EIO');
+        }
+        expect(opened.length).to.be(1);
+        expect(acknowledged).to.be(false);
+    });
+
     it('throws a failed sync as an uncaught exception without anybody draining', async function() {
         const scheduler = new SyncScheduler({ syncInterval: 1 });
         let acknowledged = false;

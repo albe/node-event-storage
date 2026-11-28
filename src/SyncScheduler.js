@@ -29,6 +29,7 @@ class SyncScheduler {
         this.running = false;
         this.timer = null;
         this.drained = [];
+        this.failure = null;
     }
 
     /**
@@ -41,9 +42,13 @@ class SyncScheduler {
             invoke(callbacks);
             return;
         }
+        // After a failed sync nothing is synced or acknowledged anymore.
+        if (this.failure) {
+            return;
+        }
         this.files.add(file);
         for (let i = 0; i < callbacks.length; i++) this.callbacks.push(callbacks[i]);
-        this.start();
+        this.ensureRunning();
     }
 
     /**
@@ -52,23 +57,23 @@ class SyncScheduler {
      * @param {{fileName: string, fileHandlePool: FileHandlePool}} file The partition or index that was created.
      */
     created(file) {
-        if (!this.enabled) {
+        if (!this.enabled || this.failure) {
             return;
         }
         this.files.add(file);
         this.directories.add(path.dirname(file.fileName));
-        this.start();
+        this.ensureRunning();
     }
 
     /**
      * Start the next run right away instead of waiting for the interval, e.g. when closing the storage.
      *
      * @param {function(Error|null)} callback Called once everything flushed so far is synced and its write callbacks
-     *   were invoked, or with the error of a failed sync.
+     *   were invoked, or with the error of a failed sync, also of an earlier one.
      */
     drain(callback) {
         if (!this.running) {
-            callback(null);
+            callback(this.failure);
             return;
         }
         this.drained.push(callback);
@@ -82,10 +87,10 @@ class SyncScheduler {
     /**
      * @private
      */
-    start() {
+    ensureRunning() {
         if (!this.running) {
             this.running = true;
-            this.wait();
+            this.schedule();
         }
     }
 
@@ -93,7 +98,7 @@ class SyncScheduler {
      * Run after the interval, after the current tick for an interval of 0, or right away while draining.
      * @private
      */
-    wait() {
+    schedule() {
         if (this.drained.length > 0) {
             this.run();
         } else {
@@ -103,8 +108,9 @@ class SyncScheduler {
 
     /**
      * Sync everything flushed since the previous run in parallel and invoke its callbacks, then wait for the next run
-     * while something is waiting. A failed sync ends the loop: it is passed to those draining, or thrown as an uncaught
-     * exception, because acknowledged writes may be lost.
+     * while something is waiting. A failed sync ends the loop for good: after it, a later `fsync` can report success
+     * although the data is lost, so nothing is synced or acknowledged anymore. The error is passed to those draining,
+     * now and later, or thrown as an uncaught exception.
      * @private
      */
     run() {
@@ -120,25 +126,27 @@ class SyncScheduler {
             if (!error) {
                 invoke(callbacks);
                 if (this.files.size > 0 || this.callbacks.length > 0) {
-                    this.wait();
+                    this.schedule();
                     return;
                 }
             }
             this.running = false;
+            this.failure = error;
             const drained = this.drained.splice(0);
             if (error && drained.length === 0) {
                 process.nextTick(() => { throw error; });
             }
-            for (const callback of drained) callback(error);
+            invoke(drained, error);
         });
     }
 }
 
 /**
  * @param {Array<function>} callbacks
+ * @param {...*} args Passed to every callback.
  */
-function invoke(callbacks) {
-    for (let i = 0; i < callbacks.length; i++) callbacks[i]();
+function invoke(callbacks, ...args) {
+    for (let i = 0; i < callbacks.length; i++) callbacks[i](...args);
 }
 
 export default SyncScheduler;
