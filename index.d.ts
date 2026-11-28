@@ -76,8 +76,10 @@ export interface StorageConfig {
     maxWriteBufferDocuments?: number;
     /** Call fsync on every flush. Default false. */
     syncOnFlush?: boolean;
-    /** Group commit: fsync each partition at most every this many ms and only then invoke the commit callbacks. Default 0 (off). */
+    /** Group commit: sync all changed partitions together at most every this many ms and only then invoke the commit callbacks. Default 0 (off). */
     syncInterval?: number;
+    /** How often in ms to sync the changed indexes and record a checkpoint, so that the repair after a crash only rebuilds the index entries written since. 0 records checkpoints only on open. Default 300000 (5 minutes). */
+    checkpointInterval?: number;
     /** Let the writer read events that are still in the write buffer. Default true. */
     dirtyReads?: boolean;
     /** How to handle an existing lock on open: `LOCK_AUTO` (default), `LOCK_THROW` or `LOCK_RECLAIM`. */
@@ -197,6 +199,9 @@ export class Storage extends EventEmitter {
 
     /** The process holding the lock, or null if the storage is not locked or the lock has no owner information. */
     readLockOwner(): LockOwner | null;
+
+    /** Close the storage. A writer calls back once it synced everything and released the lock. */
+    close(callback?: (err?: Error | null) => void): void;
 }
 
 export class StorageLockedError extends Error {}
