@@ -1,7 +1,7 @@
 import expect from 'expect.js';
 import fs from 'fs-extra';
 import path from 'path';
-import { iterate, compileAccessor } from '../src/utils/util.js';
+import { empty, iterate, compileAccessor } from '../src/utils/util.js';
 import { safeUnlink, scanForFiles, writeFileAtomic } from '../src/utils/fsUtil.js';
 import { fileURLToPath } from 'url';
 
@@ -9,6 +9,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const testDir = path.join(__dirname, 'data', 'util-scan-test');
 
 describe('util', function() {
+
+    describe('empty', function() {
+
+        it('yields nothing', function() {
+            expect([...empty()]).to.eql([]);
+            expect(empty().next()).to.eql({ value: undefined, done: true });
+        });
+
+    });
 
     describe('iterate', function() {
 

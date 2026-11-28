@@ -1,5 +1,5 @@
 import EventStream from './EventStream.js';
-import {assert} from './utils/util.js';
+import {assert, empty} from './utils/util.js';
 import {intersect, normalizeSelector, union} from './utils/indexUtil.js';
 import {normalizeMaxRevision, normalizeRevision} from './utils/apiHelpers.js';
 
@@ -59,19 +59,19 @@ class JoinEventStream extends EventStream {
         if (typeof selectorNode === 'string') {
             const index = this.eventStore.streams[selectorNode]?.index;
             if (!index || index.length === 0) {
-                return [][Symbol.iterator]();
+                return empty();
             }
             const first = index.find(Math.min(this.minRevision, this.maxRevision), true);
             const last = index.find(Math.max(this.minRevision, this.maxRevision));
             if (first === 0 || last === 0 || first > last) {
-                return [][Symbol.iterator]();
+                return empty();
             }
             return forwards ? index.range(first, last) : index.range(last, first);
         }
 
         const ranges = selectorNode.map(node => this.resolveSelectorRange(node, depth + 1));
         if (ranges.length === 0) {
-            return [][Symbol.iterator]();
+            return empty();
         }
         const combine = depth % 2 === 0 ? union : intersect;
         return ranges.reduce((left, right) => combine(left, right, forwards));

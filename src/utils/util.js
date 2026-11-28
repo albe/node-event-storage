@@ -115,6 +115,14 @@ function wrapAndCheck(index, length) {
 }
 
 /**
+ * An iterator that yields nothing.
+ *
+ * @returns {Generator<never>}
+ */
+function* empty() {
+}
+
+/**
  * Iterate an array-like list in forward or reverse order.
  *
  * @param {Iterable|ArrayLike<any>} entries Entries to iterate.
@@ -219,6 +227,7 @@ export {
     assertEqual,
     hash,
     wrapAndCheck,
+    empty,
     iterate,
     binarySearch,
     alignTo,

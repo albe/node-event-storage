@@ -1,5 +1,5 @@
 import stream from 'stream';
-import { assert } from './utils/util.js';
+import { assert, empty } from './utils/util.js';
 import { buildRawBufferMatcher, matches } from './utils/metadataUtil.js';
 import { normalizeRevision, normalizeMaxRevision } from './utils/apiHelpers.js';
 import { emitDeprecationWarningOnce } from './utils/deprecations.js';
@@ -310,7 +310,7 @@ class EventStream extends stream.Readable {
      */
     next() {
         if (!this._iterator) {
-            this._iterator = this.isOutOfRange() ? [][Symbol.iterator]() : this.fetch();
+            this._iterator = this.isOutOfRange() ? empty() : this.fetch();
         }
         while (true) {
             const result = this._iterator.next();
