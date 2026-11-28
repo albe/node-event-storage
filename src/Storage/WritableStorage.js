@@ -133,8 +133,9 @@ class WritableStorage extends ReadableStorage {
         this.flush();
         const length = this.index.length;
         const truncations = this.truncations;
-        const indexes = this.takeModifiedIndexes();
-        parallel(indexes.map(index => next => index.fileHandlePool.sync(index, next)), error => {
+        const syncs = [];
+        this.forEachModifiedIndex(index => syncs.push(next => index.fileHandlePool.sync(index, next)));
+        parallel(syncs, error => {
             // A truncation meanwhile rewrites entries before that length, which this checkpoint did not sync.
             if (!error && this.truncations === truncations) {
                 try {
@@ -152,22 +153,22 @@ class WritableStorage extends ReadableStorage {
     }
 
     /**
-     * An index that changes again while it is synced stays modified for the next checkpoint.
+     * Iterate over the primary and all secondary indexes changed since the last iteration. Each one is marked as
+     * unchanged before the handler is called, so an index that changes again while it is synced is iterated again
+     * the next time.
      *
      * @private
-     * @returns {WritableIndex[]}
+     * @param {function(WritableIndex)} iterationHandler
      */
-    takeModifiedIndexes() {
-        const indexes = [];
-        const take = index => {
+    forEachModifiedIndex(iterationHandler) {
+        const visit = index => {
             if (index.modified) {
                 index.modified = false;
-                indexes.push(index);
+                iterationHandler(index);
             }
         };
-        take(this.index);
-        this.forEachSecondaryIndex(take);
-        return indexes;
+        visit(this.index);
+        this.forEachSecondaryIndex(visit);
     }
 
     /**
@@ -352,7 +353,7 @@ class WritableStorage extends ReadableStorage {
     close(callback) {
         clearInterval(this.checkpointTimer);
         this.flush();
-        for (const index of this.takeModifiedIndexes()) this.syncScheduler.flushed(index);
+        this.forEachModifiedIndex(index => this.syncScheduler.flushed(index));
         this.syncScheduler.run();
         this.closeFiles();
         if (this.locked) {
