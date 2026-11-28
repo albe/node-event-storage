@@ -30,6 +30,13 @@ const STREAM_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_]*(?:[\/:@~+=\-#.][A-Za-z0-9
  */
 const typeStreamName = (type) => `types/${type}`;
 
+/**
+ * The name of the stream that `tagsAccessor` maintains for an event tag.
+ * @param {string} tag
+ * @returns {string}
+ */
+const tagStreamName = (tag) => `tags/${tag}`;
+
 const STORAGE_HOOK_EVENTS = new Set(['preCommit', 'preRead']);
 
 
@@ -151,7 +158,7 @@ class EventStore extends events.EventEmitter {
 
         if (config.tagsAccessor) {
             assert(typeof config.tagsAccessor === 'string', 'tagsAccessor must be a dot-notation string path (e.g. \'tags\').');
-            this.tagsSource = buildStreamSource(config.tagsAccessor, (v) => `tags/${v}`);
+            this.tagsSource = buildStreamSource(config.tagsAccessor, tagStreamName);
             this.streamSources.push(this.tagsSource);
         }
 
