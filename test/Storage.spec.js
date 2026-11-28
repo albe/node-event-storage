@@ -1491,6 +1491,32 @@ describe('Storage', function() {
             }).catch(done);
         });
 
+        it('records a checkpoint every checkpointInterval', function(done) {
+            storage = createStorage({ checkpointInterval: 10 });
+            storage.open(() => {
+                storage.write({ foo: 'bar' });
+                const recorded = setInterval(() => {
+                    if (storage.storageLock.readCheckpoint() === 1) {
+                        clearInterval(recorded);
+                        done();
+                    }
+                }, 5);
+            });
+        });
+
+        it('records a checkpoint only on open with checkpointInterval 0', function(done) {
+            storage = createStorage({ checkpointInterval: 0 });
+            storage.open(() => {
+                expect(storage.checkpointTimer).to.be(undefined);
+                done();
+            });
+        });
+
+        it('rejects an invalid checkpointInterval', function() {
+            expect(() => createStorage({ checkpointInterval: -1 })).to.throwError(/checkpointInterval/);
+            expect(() => createStorage({ checkpointInterval: 1.5 })).to.throwError(/checkpointInterval/);
+        });
+
         it('records the checkpoint only after the changed indexes were synced', function(done) {
             storage = createStorage();
             storage.open();
