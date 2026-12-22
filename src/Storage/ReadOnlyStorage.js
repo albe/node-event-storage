@@ -16,6 +16,7 @@ class ReadOnlyStorage extends ReadableStorage {
         super(storageName, config);
         this.storageFilesFilter = this.storageFilesFilter.bind(this);
         this.onStorageFileChanged = this.onStorageFileChanged.bind(this);
+        this.waitingIndexes = new Map();
     }
 
     /**
@@ -103,6 +104,7 @@ class ReadOnlyStorage extends ReadableStorage {
             this.scanSchedule = null;
         }
         this.onScanFinished = [];
+        this.waitingIndexes.clear();
         if (this.watcher) {
             this.watcher.close();
             this.watcher = null;
@@ -124,9 +126,17 @@ class ReadOnlyStorage extends ReadableStorage {
                 // If the watcher has been removed, this means this storage was closed and we don't want to handle events any more
                 return;
             }
-            this.processAppendedEntries(index, indexShortName, prevLength + 1, newLength);
+            if (this.waitingIndexes.has(index)) {
+                // Emitted after the entries that are still waiting, so that listeners see the positions in order
+                return;
+            }
+            this.processAppendedEntries(index, indexShortName, prevLength + 1);
         });
         index.on('truncate', (prevLength, newLength) => {
+            const waiting = this.waitingIndexes.get(index);
+            if (waiting) {
+                waiting.position = Math.min(waiting.position, newLength + 1);
+            }
             if (index === this.index) {
                 this.emit('truncate', prevLength, newLength);
             }
@@ -135,41 +145,65 @@ class ReadOnlyStorage extends ReadableStorage {
     }
 
     /**
-     * Emit `'wrote'` / `'index-add'` for each appended index entry.
+     * @protected
+     * @param {string} name
+     * @param {object} [options]
+     * @returns {ReadOnlyPartition}
+     */
+    createPartition(name, options = {}) {
+        const partition = super.createPartition(name, options);
+        partition.on('append', () => this.resumeWaitingIndexes());
+        return partition;
+    }
+
+    /**
+     * Emit the events for all index entries starting at the given position.
      *
-     * If an entry references a partition that has not been registered yet (the partition-creation
-     * watch event is still pending), the remaining entries are re-processed on the next tick instead
-     * of throwing a hard `Partition #… does not exist.` error out of the synchronous emit path.
+     * The watch events and flushes of index and partition files are not ordered, so an entry can arrive
+     * before its document. The remaining entries then wait until the document is available.
      *
      * @private
      * @param {ReadableIndex} index
      * @param {string} indexShortName
      * @param {number} from The 1-based index position of the first appended entry.
-     * @param {number} until The 1-based index position of the last appended entry.
      */
-    processAppendedEntries(index, indexShortName, from, until) {
+    processAppendedEntries(index, indexShortName, from) {
+        const until = index.length;
         for (let position = from; position <= until; position++) {
             const entry = index.get(position);
             /* c8 ignore next 3 */
             if (entry === false) {
                 return;
             }
-            if (!(entry.partition in this.partitions)) {
-                this.scheduleScan(() => {
-                    this.processAppendedEntries(index, indexShortName, position, until);
-                });
+            const isPartitionKnown = entry.partition in this.partitions;
+            if (!isPartitionKnown || !this.getPartition(entry.partition).containsDocument(entry.position, entry.size)) {
+                this.waitingIndexes.set(index, { indexShortName, position });
+                if (!isPartitionKnown) {
+                    this.scheduleScan(() => this.resumeWaitingIndexes());
+                }
                 return;
             }
-            this.emitAppendedEntry(index, indexShortName, entry);
+            this.emitAppendedEntry(index, indexShortName, entry, position);
         }
     }
 
     /**
-     * Read a single appended entry and emit the corresponding event.
+     * @private
+     */
+    resumeWaitingIndexes() {
+        const waitingIndexes = [...this.waitingIndexes];
+        this.waitingIndexes.clear();
+        for (const [index, { indexShortName, position }] of waitingIndexes) {
+            this.processAppendedEntries(index, indexShortName, position);
+        }
+    }
+
+    /**
+     * Read a single appended entry and emit the same events as the writer does for it.
      * A read failure is surfaced as an `'error'` event (when observed) rather than crashing the reader.
      * @private
      */
-    emitAppendedEntry(index, indexShortName, entry) {
+    emitAppendedEntry(index, indexShortName, entry, position) {
         let document;
         try {
             document = this.readFrom(entry.partition, entry.position, entry.size);
@@ -179,9 +213,10 @@ class ReadOnlyStorage extends ReadableStorage {
             return;
         }
         if (index === this.index) {
-            this.emit('wrote', document, entry, entry.position);
+            this.emit('wrote', document, entry, position);
+            this.emit('index-add', '_all', position, document);
         } else {
-            this.emit('index-add', indexShortName, entry.number, document);
+            this.emit('index-add', indexShortName, position, document);
         }
     }
 }

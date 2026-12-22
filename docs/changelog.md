@@ -8,6 +8,8 @@ Breaking changes come with an [upgrade guide](upgrading/index.md). Documentation
 - Indexes are no longer synced while the store is open, and closing an unchanged partition or index no longer syncs it. Removed `Partition.sync()`.
 - The crash repair now rebuilds all index entries after a checkpoint that the writer records every 5 minutes (`checkpointInterval`), including those of secondary indexes that were not loaded. Before, a stream index could miss events after a power loss.
 - Fix a writing `Storage` not adding new documents to the secondary indexes of a previous run until they were opened again. It now loads all secondary indexes on open, as `EventStore` already did for streams.
+- Fix consumers on a read-only store not receiving new events after they caught up. A read-only `Storage` now emits `'index-add'` like the writer: also for `_all`, with the position inside the index instead of the global sequence number, and always in order. `'wrote'` now also passes the index position there.
+- Fix a read-only store returning no document for an event whose index entry it noticed before the data file change.
 
 ## 1.5.1
 
