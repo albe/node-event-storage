@@ -1773,9 +1773,14 @@ describe('Storage', function() {
 
             let reader = createReader();
             reader.open();
-            reader.on('index-add', () => expect(this).to.be(false));
             reader.on('wrote', (doc, entry, position) => {
                 expect(entry.number).to.be(11);
+                expect(position).to.be(11);
+                expect(doc).to.eql({foo: 11});
+            });
+            reader.on('index-add', (name, position, doc) => {
+                expect(name).to.be('_all');
+                expect(position).to.be(11);
                 expect(doc).to.eql({foo: 11});
                 reader.close();
                 done();
@@ -1832,16 +1837,19 @@ describe('Storage', function() {
             storage.open();
             storage.ensureIndex('foo', doc => doc.type === 'foo');
             for (let i = 1; i <= 10; i++) {
-                storage.write({foo: i, type: 'foo'});
+                storage.write({foo: i, type: i % 2 ? 'foo' : 'bar'});
             }
             storage.flush();
 
             let reader = createReader();
             reader.open();
             reader.openIndex('foo');
-            reader.on('index-add', (name, number, doc) => {
+            reader.on('index-add', (name, position, doc) => {
+                if (name === '_all') {
+                    return;
+                }
                 expect(name).to.be('foo');
-                expect(number).to.be(11);
+                expect(position).to.be(6);
                 expect(doc).to.eql({foo: 11, type: 'foo'});
                 reader.close();
                 done();
@@ -2014,6 +2022,106 @@ describe('Storage', function() {
 
             storage.write({ foo: 1, type: 'one' });
             storage.flush();
+        });
+
+        it('emits appends in index order when an earlier one waits for its partition', function(done){
+            storage = createStorage({ syncOnFlush: true, partitioner: (document) => document.type });
+            storage.open();
+            storage.write({ foo: 1, type: 'known' });
+            storage.flush();
+
+            let reader = createReader();
+            reader.onStorageFileChanged = () => {};
+            reader.open();
+            const positions = [];
+            reader.on('index-add', (name, position) => {
+                positions.push(position);
+                if (positions.length === 3) {
+                    reader.close();
+                    expect(positions).to.eql([2, 3, 4]);
+                    done();
+                }
+            });
+
+            storage.write({ foo: 2, type: 'new' });
+            storage.flush();
+            reader.index.onChange();
+            storage.write({ foo: 3, type: 'known' });
+            storage.write({ foo: 4, type: 'known' });
+            storage.flush();
+            reader.index.onChange();
+        });
+
+        it('waits for the document when its index entry is flushed first', function(done){
+            storage = createStorage();
+            storage.open();
+            storage.write({ foo: 1 });
+            storage.flush();
+
+            let reader = createReader();
+            reader.open();
+            let documentFlushed = false;
+            reader.on('index-add', (name, position, doc) => {
+                expect(documentFlushed).to.be(true);
+                expect(position).to.be(2);
+                expect(doc).to.eql({ foo: 2 });
+                reader.close();
+                done();
+            });
+
+            storage.write({ foo: 2 });
+            storage.index.flush();
+            reader.index.onChange();
+            documentFlushed = true;
+            storage.flush();
+        });
+
+        it('emits the replacement of an entry that was truncated while waiting for its document', function(done){
+            storage = createStorage();
+            storage.open();
+            storage.write({ foo: 1 });
+            storage.flush();
+
+            let reader = createReader();
+            reader.open();
+            const added = [];
+            reader.on('index-add', (name, position, doc) => {
+                added.push([position, doc.foo]);
+                if (added.length === 2) {
+                    reader.close();
+                    expect(added).to.eql([[1, 'replaced'], [2, 'new']]);
+                    done();
+                }
+            });
+
+            storage.write({ foo: 2 });
+            storage.index.flush();
+            reader.index.onChange();
+            storage.truncate(0);
+            reader.index.onChange();
+            storage.write({ foo: 'replaced' });
+            storage.write({ foo: 'new' });
+            storage.flush();
+        });
+
+        it('reads a document whose partition watch event is still pending', function(done){
+            storage = createStorage();
+            storage.open();
+            storage.write({ foo: 1 });
+            storage.flush();
+
+            let reader = createReader();
+            reader.on('opened', () => {
+                expect(reader.read(1)).to.eql({ foo: 1 });
+                storage.write({ foo: 2 });
+                storage.flush();
+                reader.index.onChange();
+
+                expect(reader.read(2)).to.eql({ foo: 2 });
+                reader.close();
+                done();
+            });
+            reader.open();
         });
 
         it('can be opened and closed multiple times', function(){

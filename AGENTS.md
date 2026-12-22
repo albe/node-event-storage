@@ -61,6 +61,8 @@ EventStore  →  Storage  →  Partition (append-only data files)
 - **Watcher singleton key includes watch options** — do not share one `DirectoryWatcher` across different `fs.watch` option sets (notably recursive vs non-recursive), or read-only/file watchers can miss events.
 - **ReadOnlyStorage watcher filenames may contain leading directories** — normalize watched filenames to the storage-relative segment (starting at `<storageFile>...`) so nested index roots (e.g. `streams/`) and hierarchical stream paths both resolve correctly.
 
+- **Watch events and flushes of different files are not ordered**: a reader can see an index entry before the partition is registered, before it noticed the partition growth, or before the document is written. `ReadOnlyStorage` lets such an index wait (`waitingIndexes`) and resumes it on the partition's `'append'` or after a scan. `Consumer` ignores any `'index-add'` that is not its next position, so skipped or reordered events stall it for good.
+
 ## Key Commands
 
 ```bash

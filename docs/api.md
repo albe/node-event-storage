@@ -820,6 +820,6 @@ Return `true` when `filename` belongs to this storage instance (used internally 
 | `'closed'` | — | Emitted after `close()` completes. |
 | `'wrote'` | `document, entry, indexPosition` | Emitted after each document is indexed. |
 | `'index-created'` | `name` | Emitted when a new secondary index is created. |
-| `'index-add'` | `name, length, document` | Emitted when a document is added to a secondary index. |
+| `'index-add'` | `name, indexPosition, document` | Emitted when a document is added to an index, with its 1-based position in that index. The name of the primary index is `'_all'`. Read-only storages emit it for the primary and all opened secondary indexes. |
 | `'partition-created'` | `id` | Emitted when a new partition file is opened. |
 | `'truncate'` | `prevLength, newLength` | Emitted (read-only storage) when the primary index is truncated by the writer. |

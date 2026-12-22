@@ -1142,7 +1142,10 @@ describe('EventStore', function() {
             readstore.on('ready', () => {
                 expect(readstore.getStreamVersion('a/b/c')).to.be(-1);
 
-                readstore.storage.once('index-add', (indexName, position, document) => {
+                readstore.storage.on('index-add', (indexName, position, document) => {
+                    if (indexName === '_all') {
+                        return;
+                    }
                     expect(indexName).to.be('stream-a/b/c');
                     expect(position).to.be(1);
                     expect(document.stream).to.be('a/b/c');

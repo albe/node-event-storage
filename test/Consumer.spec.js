@@ -10,7 +10,7 @@ const dataDirectory = __dirname + 'data';
 
 describe('Consumer', function() {
 
-    let consumer, storage;
+    let consumer, storage, reader;
 
     beforeEach(function () {
         fs.emptyDirSync(dataDirectory);
@@ -23,7 +23,11 @@ describe('Consumer', function() {
         if (storage) {
             storage.close();
         }
+        if (reader) {
+            reader.close();
+        }
         storage = null;
+        reader = null;
         consumer = null;
     });
 
@@ -317,6 +321,35 @@ describe('Consumer', function() {
         });
         consumer.start();
     });
+
+    for (const [indexName, expectedIds] of [['_all', [1, 2, 3, 4, 5]], ['foobar', [1, 3, 5]]]) {
+        it(`follows new documents of another writer in ${indexName} on a read-only storage`, function(done) {
+            storage.open();
+            storage.write({ type: 'Foobar', id: 1 });
+            storage.write({ type: 'Bazinga', id: 2 });
+            storage.flush();
+
+            reader = new Storage.ReadOnly({ dataDirectory });
+            reader.once('opened', () => {
+                const ids = [];
+                consumer = new Consumer(reader, indexName, 'consumer1');
+                consumer.on('data', document => {
+                    ids.push(document.id);
+                    if (document.id === 5) {
+                        expect(ids).to.eql(expectedIds);
+                        done();
+                    }
+                });
+                consumer.once('caught-up', () => {
+                    storage.write({ type: 'Foobar', id: 3 });
+                    storage.write({ type: 'Bazinga', id: 4 });
+                    storage.write({ type: 'Foobar', id: 5 });
+                    storage.flush();
+                });
+            });
+            reader.open();
+        });
+    }
 
     it('starting manually is no-op after registering data listener', function(done){
         consumer = new Consumer(storage, 'foobar', 'consumer1');

@@ -14,8 +14,33 @@ class ReadOnlyPartition extends WatchesFile(ReadablePartition) {
     }
 
     /**
+     * Check if the document is completely written to the file.
+     * The watch event for this file can arrive later than the one for the index referencing the document,
+     * so the known size is updated if the document lies beyond it.
+     *
+     * @param {number} position The file position of the document.
+     * @param {number} size The byte size of the document.
+     * @returns {boolean}
+     */
+    containsDocument(position, size) {
+        const end = position + this.documentWriteSize(size);
+        if (end > this.size) {
+            this.onChange();
+        }
+        return end <= this.size;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    readFrom(position, size = 0, headerOut = null, backwardsHint = false) {
+        this.containsDocument(position, size);
+        return super.readFrom(position, size, headerOut, backwardsHint);
+    }
+
+    /**
      * @private
-     * @param {string} filename
+     * @param {string} [filename]
      */
     onChange(filename) {
         /* c8 ignore next 3 */
